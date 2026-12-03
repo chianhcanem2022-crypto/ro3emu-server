@@ -131,6 +131,8 @@ internal static class Flows
         {
             Language = language,
             Translations = Translations(language),
+            Vietnamese = language == LocMapBuilder.Vietnamese ? VietnameseTranslations() : [],
+            TodoPath = language == LocMapBuilder.Vietnamese ? VietnameseTodoPath : null,
             TranslationQueue = SetupHome.RepositoryRoot() is { } repo ? Path.Combine(repo, "re", "loc", "translation_queue.tsv") : null,
             Log = SetupLog.Write,
             Progress = (stage, done, total) =>
@@ -167,11 +169,31 @@ internal static class Flows
     /// <summary>The language of the in-game text map: "en" unless --lang (remembered in the settings) chose another.</summary>
     internal static string TextLanguage() => LocMapBuilder.Supported(Settings.Load().Language) ?? LocMapBuilder.English;
 
-    /// <summary>Our translations into <paramref name="language"/>, embedded in RO3Emu.exe, in file name order.</summary>
-    public static List<string> Translations(string language = LocMapBuilder.English)
+    /// <summary>Our translations into <paramref name="language"/>, embedded in RO3Emu.exe, in file name order. The
+    /// Vietnamese map starts from the English one, so <see cref="LocMapBuilder.Vietnamese"/> gets the English files here
+    /// and its own in <see cref="VietnameseTranslations"/>.</summary>
+    public static List<string> Translations(string language = LocMapBuilder.English) =>
+        Embedded(language == LocMapBuilder.TraditionalChinese ? "translations-zhtw/" : "translations/");
+
+    /// <summary>
+    /// The Vietnamese texts: those embedded in RO3Emu.exe (src/Ro3Emu.Setup.Core/translations-vi), then the player's own
+    /// files in the translations-vi folder next to the data (<see cref="VietnamesePackFiles"/>), which win.
+    /// </summary>
+    public static List<string> VietnameseTranslations() =>
+        [.. Embedded("translations-vi/"), .. VietnamesePackFiles().Select(f => File.ReadAllText(f, System.Text.Encoding.UTF8))];
+
+    /// <summary>The translations-vi folder of the player: Vietnamese packs that are not built into RO3Emu.exe.</summary>
+    public static string VietnamesePackDir => Path.Combine(SetupHome.Root, "translations-vi");
+
+    /// <summary>Where a Vietnamese map lists the texts it still shows in English (a file to translate).</summary>
+    public static string VietnameseTodoPath => Path.Combine(SetupHome.Root, "loc_vi_todo.tsv");
+
+    public static IEnumerable<string> VietnamesePackFiles() =>
+        Directory.Exists(VietnamesePackDir) ? Directory.GetFiles(VietnamesePackDir, "*.tsv").Order(StringComparer.Ordinal) : [];
+
+    private static List<string> Embedded(string folder)
     {
         var assembly = typeof(Flows).Assembly;
-        var folder = language == LocMapBuilder.TraditionalChinese ? "translations-zhtw/" : "translations/";
         return [.. assembly.GetManifestResourceNames().Where(n => n.StartsWith(folder, StringComparison.Ordinal)).Order(StringComparer.Ordinal)
             .Select(n =>
             {
@@ -179,6 +201,14 @@ internal static class Flows
                 return reader.ReadToEnd();
             })];
     }
+
+    /// <summary>The name of a text language for messages.</summary>
+    internal static string LanguageName(string language) => language switch
+    {
+        LocMapBuilder.TraditionalChinese => "Traditional Chinese",
+        LocMapBuilder.Vietnamese => "Vietnamese",
+        _ => "English",
+    };
 
     public static async Task<int> PlayLocalAsync(Options options, bool host)
     {
@@ -470,13 +500,25 @@ internal static class Flows
         var map = Path.Combine(SetupHome.DataDir, "loc_en.tsv");
         var language = TextLanguage();
         var sources = GameDataExport.LocSourceFiles(client, language);
-        if (File.Exists(map) && LocMapBuilder.LanguageOf(map) == language
+        // A Vietnamese pack the player added since the map was built is not an export source: it rebuilds the map alone.
+        bool packNewer = language == LocMapBuilder.Vietnamese && File.Exists(map)
+            && VietnamesePackFiles().Any(f => File.GetLastWriteTimeUtc(f) > File.GetLastWriteTimeUtc(map));
+        if (File.Exists(map) && LocMapBuilder.LanguageOf(map) == language && !packNewer
             && (languageChangeOnly || sources.All(s => File.Exists(s) && File.GetLastWriteTimeUtc(s) <= File.GetLastWriteTimeUtc(map)))) return;
-        var name = language == LocMapBuilder.TraditionalChinese ? "Traditional Chinese" : "English";
+        var name = LanguageName(language);
         Ui.Step($"{name} texts");
         try
         {
-            int entries = GameDataExport.WriteLocMap(client, map, new GameDataExport.Options { Language = language, Translations = Translations(language), Log = SetupLog.Write });
+            bool vi = language == LocMapBuilder.Vietnamese;
+            int entries = GameDataExport.WriteLocMap(client, map, new GameDataExport.Options
+            {
+                Language = language,
+                Translations = Translations(language),
+                Vietnamese = vi ? VietnameseTranslations() : [],
+                TodoPath = vi ? VietnameseTodoPath : null,
+                Log = SetupLog.Write,
+            });
+            if (vi) Ui.Info($"Texts still in English are listed in {VietnameseTodoPath}; translated files go in {VietnamesePackDir}.");
             Ui.Ok($"{entries} {name} texts made from your game files");
         }
         catch (Exception e) when (e is ExportException or IOException or UnauthorizedAccessException or InvalidOperationException)

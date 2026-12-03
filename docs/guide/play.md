@@ -37,7 +37,7 @@ different ports for it too (`--http-port`, `--micro-port`, `--game-port`, `--pan
 **Language.** The texts the client draws in Simplified Chinese are shown in English by default. `RO3Emu.exe --lang zh-TW`
 shows them in Traditional Chinese instead, using the Taiwan texts of your own game (`Localization_zh_TW`) plus our
 translations for what that table lacks; `--lang en` goes back. The choice is remembered in `RO3Emu.settings.json`, and the
-next start rebuilds the map once.
+next start rebuilds the map once. `RO3Emu.exe --lang vi` shows them in Vietnamese: the English map is built as usual and our Vietnamese (`src/Ro3Emu.Setup.Core/translations-vi`, then your own `.tsv` files in the `translations-vi` folder next to `data`) goes over it, so a text with no Vietnamese yet stays English, never Chinese. Every start that builds the map lists the texts still in English in `loc_vi_todo.tsv`: translate its second column, save it in `translations-vi`, and the next start rebuilds the map with it.
 
 **What it changes.** In the game folder: a few DLLs in `ro3_Data\Managed` (the originals are kept in `ro3emu-backup`)
 and `ro3emu\loc_en.tsv` (English or Traditional Chinese texts, built from your own game files). Next to RO3Emu.exe: `data\` (game data and

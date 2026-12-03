@@ -28,6 +28,11 @@
     <EmbeddedResource Include="translations-zhtw\*.tsv" LogicalName="translations-zhtw/%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <!-- Our Vietnamese translations (the vi language), "zh\tvi" lines put over the English map; kept here for the same reason. -->
+  <ItemGroup>
+    <EmbeddedResource Include="translations-vi\*.tsv" LogicalName="translations-vi/%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="RO3Emu" />
     <InternalsVisibleTo Include="Ro3Emu.Setup.Tests" />

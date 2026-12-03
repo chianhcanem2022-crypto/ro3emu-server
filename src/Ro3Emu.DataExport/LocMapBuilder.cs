@@ -24,17 +24,26 @@ public sealed class LocMapBuilder(string language = LocMapBuilder.English)
     /// </summary>
     public const string TraditionalChinese = "zh-TW";
 
-    public static bool IsSupported(string? language) => language is English or TraditionalChinese;
+    /// <summary>
+    /// The client's Simplified Chinese texts become Vietnamese. The client ships no Vietnamese table, so steps 1 to 3 build
+    /// the English map as for <see cref="English"/> and step 4 (<see cref="AddVietnamese"/>) puts our Vietnamese over it:
+    /// a text with no Vietnamese yet stays English, never Chinese. <see cref="WriteTodo"/> lists those texts.
+    /// </summary>
+    public const string Vietnamese = "vi";
+
+    public static bool IsSupported(string? language) => language is English or TraditionalChinese or Vietnamese;
 
     /// <summary>The language code as written here ("zh-tw" -> "zh-TW"), or null when it is not one we build.</summary>
     public static string? Supported(string? language) => language?.ToLowerInvariant() switch
     {
         "en" => English,
         "zh-tw" => TraditionalChinese,
+        "vi" => Vietnamese,
         _ => null,
     };
 
     private readonly OrderedDictionary<string, string> _map = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _vietnamese = new(StringComparer.Ordinal);
     private bool Chinese => language == TraditionalChinese;
 
     /// <summary>The language a map file was built for (<see cref="English"/> when its first line does not say).</summary>
@@ -43,7 +52,8 @@ public sealed class LocMapBuilder(string language = LocMapBuilder.English)
         try
         {
             var first = File.ReadLines(path, Encoding.UTF8).FirstOrDefault() ?? "";
-            return first.Contains($"(language {TraditionalChinese})", StringComparison.Ordinal) ? TraditionalChinese : English;
+            if (first.Contains($"(language {TraditionalChinese})", StringComparison.Ordinal)) return TraditionalChinese;
+            return first.Contains($"(language {Vietnamese})", StringComparison.Ordinal) ? Vietnamese : English;
         }
         catch (IOException) { return English; }
     }
@@ -52,6 +62,9 @@ public sealed class LocMapBuilder(string language = LocMapBuilder.English)
     public int FromTables { get; private set; }
     public int Ours { get; private set; }
     public int Count => _map.Count;
+
+    /// <summary>Entries whose text is Vietnamese (step 4); the rest of a <see cref="Vietnamese"/> map is English.</summary>
+    public int InVietnamese => _vietnamese.Count;
 
     public static bool HasCjk(string s)
     {
@@ -110,6 +123,51 @@ public sealed class LocMapBuilder(string language = LocMapBuilder.English)
     /// <summary>Step 3: our translations, "zh\ttext" per line; each source is one file's text, applied in order.</summary>
     public void AddTranslations(IEnumerable<string> fileTexts)
     {
+        foreach (var (zh, en) in Pairs(fileTexts))
+        {
+            if (!Chinese && HasCjk(en)) continue;
+            if (Chinese && _map.ContainsKey(zh)) continue; // the publisher's Taiwan wording stays; ours fill what its table lacks
+            _map[zh] = en;
+            Ours++;
+        }
+    }
+
+    /// <summary>
+    /// Step 4 of a <see cref="Vietnamese"/> map: "zh\tvi" per line, later files win, over the English of steps 1 to 3.
+    /// A line whose Vietnamese still holds Chinese is skipped, so a half-done translation never shows Chinese.
+    /// </summary>
+    public void AddVietnamese(IEnumerable<string> fileTexts)
+    {
+        foreach (var (zh, vi) in Pairs(fileTexts))
+        {
+            if (HasCjk(vi)) continue;
+            _map[zh] = vi;
+            _vietnamese.Add(zh);
+        }
+    }
+
+    /// <summary>
+    /// The texts of a <see cref="Vietnamese"/> map that are still English, "zh\ten" per line in map order: the file a
+    /// translator fills in (replace the English) and drops into a translations-vi folder. Returns the line count.
+    /// </summary>
+    public int WriteTodo(string path)
+    {
+        var body = new StringBuilder("# zh\ten - texts with no Vietnamese yet; replace the English with Vietnamese and put the file in translations-vi\n");
+        int count = 0;
+        foreach (var (zh, en) in _map)
+        {
+            if (_vietnamese.Contains(zh) || HasCjk(en)) continue;
+            body.Append(Escape(zh)).Append('\t').Append(Escape(en)).Append('\n');
+            count++;
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        File.WriteAllText(path, body.ToString(), new UTF8Encoding(false));
+        return count;
+    }
+
+    /// <summary>The "zh\ttext" lines of translation files: comments, blank lines and lines without Chinese source dropped.</summary>
+    private static IEnumerable<(string Zh, string Text)> Pairs(IEnumerable<string> fileTexts)
+    {
         foreach (var text in fileTexts)
         {
             foreach (var raw in text.TrimStart('\uFEFF').Split('\n'))
@@ -118,11 +176,9 @@ public sealed class LocMapBuilder(string language = LocMapBuilder.English)
                 if (l.Length == 0 || l.StartsWith('#')) continue;
                 int tab = l.IndexOf('\t');
                 if (tab <= 0) continue;
-                string zh = Unescape(l[..tab]), en = Unescape(l[(tab + 1)..]).Trim();
-                if (en.Length == 0 || !HasCjk(zh) || (!Chinese && HasCjk(en))) continue;
-                if (Chinese && _map.ContainsKey(zh)) continue; // the publisher's Taiwan wording stays; ours fill what its table lacks
-                _map[zh] = en;
-                Ours++;
+                string zh = Unescape(l[..tab]), target = Unescape(l[(tab + 1)..]).Trim();
+                if (target.Length == 0 || !HasCjk(zh)) continue;
+                yield return (zh, target);
             }
         }
     }
@@ -136,9 +192,12 @@ public sealed class LocMapBuilder(string language = LocMapBuilder.English)
     public void Write(string path)
     {
         // The first line starts the same in every language: ClientPatcher.GeneratedLocHeader tells our file from a hand-made one.
-        var body = new StringBuilder(Chinese
-            ? $"# zh\ten - generated by RO3Emu (language {TraditionalChinese}), do not edit (edit src/Ro3Emu.Setup.Core/translations-zhtw/*.tsv)\n"
-            : "# zh\ten - generated by tools/Loc/build_locmap.js, do not edit (edit src/Ro3Emu.Loc/translations/*.tsv)\n");
+        var body = new StringBuilder(language switch
+        {
+            TraditionalChinese => $"# zh\ten - generated by RO3Emu (language {TraditionalChinese}), do not edit (edit src/Ro3Emu.Setup.Core/translations-zhtw/*.tsv)\n",
+            Vietnamese => $"# zh\ten - generated by RO3Emu (language {Vietnamese}), do not edit (edit src/Ro3Emu.Setup.Core/translations-vi/*.tsv)\n",
+            _ => "# zh\ten - generated by tools/Loc/build_locmap.js, do not edit (edit src/Ro3Emu.Loc/translations/*.tsv)\n",
+        });
         foreach (var (zh, en) in _map) body.Append(Escape(zh)).Append('\t').Append(Escape(en)).Append('\n');
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         File.WriteAllText(path, body.ToString(), new UTF8Encoding(false));

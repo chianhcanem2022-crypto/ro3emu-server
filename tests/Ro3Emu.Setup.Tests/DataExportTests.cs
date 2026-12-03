@@ -301,10 +301,58 @@ public class DataExportTests
     [InlineData("EN", "en")]
     [InlineData("zh-tw", "zh-TW")]
     [InlineData("zh-TW", "zh-TW")]
+    [InlineData("vi", "vi")]
+    [InlineData("VI", "vi")]
     [InlineData("fr", null)]
     [InlineData(null, null)]
-    public void OnlyEnglishAndTraditionalChineseAreSupportedLanguages(string? given, string? expected) =>
+    public void OnlyEnglishTraditionalChineseAndVietnameseAreSupportedLanguages(string? given, string? expected) =>
         Assert.Equal(expected, LocMapBuilder.Supported(given));
+
+    [Fact]
+    public void VietnameseMapPutsOurVietnameseOverTheEnglishAndListsWhatIsStillEnglish()
+    {
+        var dir = Directory.CreateTempSubdirectory("ro3emu-loc-vi-");
+        try
+        {
+            var zh = Path.Combine(dir.FullName, "zh.json");
+            var en = Path.Combine(dir.FullName, "en.json");
+            File.WriteAllText(zh, """{"1":{"_kDes":"确定"},"2":{"_kDes":"取消"},"3":{"_kDes":"背包"}}""");
+            File.WriteAllText(en, """{"1":{"_kDes":"OK"},"2":{"_kDes":"Cancel"},"3":{"_kDes":"Bag"}}""");
+            var map = new LocMapBuilder(LocMapBuilder.Vietnamese);
+            map.AddClientTables(zh, en);
+            map.AddTranslations(["新\tNew\n"]);
+            // A later file wins; a line whose Vietnamese still holds Chinese is skipped (the English stays).
+            map.AddVietnamese(["确定\tĐồng ý\n背包\t背包\n", "确定\tXác nhận\n新\tMới\n"]);
+            var outFile = Path.Combine(dir.FullName, "loc_en.tsv");
+            map.Write(outFile);
+            var lines = File.ReadAllLines(outFile);
+            Assert.StartsWith(ClientPatcher.GeneratedLocHeader, lines[0]);
+            Assert.Equal(["确定\tXác nhận", "取消\tCancel", "背包\tBag", "新\tMới"], lines[1..]);
+            Assert.Equal(LocMapBuilder.Vietnamese, LocMapBuilder.LanguageOf(outFile));
+            Assert.Equal(2, map.InVietnamese);
+
+            var todo = Path.Combine(dir.FullName, "loc_vi_todo.tsv");
+            Assert.Equal(2, map.WriteTodo(todo));
+            Assert.Equal(["取消\tCancel", "背包\tBag"], File.ReadAllLines(todo)[1..]);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public void EmbeddedVietnameseTranslationsAreWellFormed()
+    {
+        var files = Flows.VietnameseTranslations();
+        Assert.NotEmpty(files);
+        var map = new LocMapBuilder(LocMapBuilder.Vietnamese);
+        map.AddVietnamese(files);
+        Assert.True(map.InVietnamese > 2000, $"{map.InVietnamese} Vietnamese texts");
+        foreach (var line in files.SelectMany(f => f.Split('\n')).Where(l => l.Length > 0 && l[0] != '#'))
+        {
+            var columns = line.Split('\t');
+            Assert.True(columns.Length == 2 && columns[1].Trim().Length > 0, "two columns: " + line);
+            Assert.True(LocMapBuilder.HasCjk(columns[0]) && !LocMapBuilder.HasCjk(columns[1]), "Chinese source, Vietnamese text: " + line);
+        }
+    }
 
     [Fact]
     public void EmbeddedTraditionalChineseTranslationsAreWellFormed()

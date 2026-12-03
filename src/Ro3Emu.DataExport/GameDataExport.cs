@@ -38,8 +38,13 @@ public static class GameDataExport
     {
         /// <summary>Our translations (src/Ro3Emu.Loc/translations/*.tsv contents, in order); none skips them.</summary>
         public IReadOnlyList<string> Translations { get; init; } = [];
-        /// <summary>The language of the text map (data/loc_en.tsv): <see cref="LocMapBuilder.English"/> or <see cref="LocMapBuilder.TraditionalChinese"/>.</summary>
+        /// <summary>The language of the text map (data/loc_en.tsv): <see cref="LocMapBuilder.English"/>,
+        /// <see cref="LocMapBuilder.TraditionalChinese"/> or <see cref="LocMapBuilder.Vietnamese"/>.</summary>
         public string Language { get; init; } = LocMapBuilder.English;
+        /// <summary><see cref="LocMapBuilder.Vietnamese"/> only: our "zh\tvi" files (translations-vi), applied over the English.</summary>
+        public IReadOnlyList<string> Vietnamese { get; init; } = [];
+        /// <summary><see cref="LocMapBuilder.Vietnamese"/> only: where to list the texts that are still English (null: nowhere).</summary>
+        public string? TodoPath { get; init; }
         /// <summary>Developers: re/loc/translation_queue.tsv, applied first as build_locmap.js does.</summary>
         public string? TranslationQueue { get; init; }
         public Action<string>? Log { get; init; }
@@ -491,9 +496,17 @@ public static class GameDataExport
         if (options.Language == LocMapBuilder.English && options.TranslationQueue is { } queue && File.Exists(queue)) loc.AddQueue(queue);
         if (File.Exists(zhJson) && File.Exists(targetJson)) loc.AddClientTables(zhJson, targetJson);
         loc.AddTranslations(options.Translations);
+        if (options.Language == LocMapBuilder.Vietnamese) AddVietnamese(loc, options);
         loc.Write(outPath);
         options.Log?.Invoke($"loc_en.tsv: {loc.Count} entries ({loc.FromQueue} queue, {loc.FromTables} client tables, {loc.Ours} ours)");
         return loc;
+    }
+
+    private static void AddVietnamese(LocMapBuilder loc, Options options)
+    {
+        loc.AddVietnamese(options.Vietnamese);
+        int todo = options.TodoPath is { } path ? loc.WriteTodo(path) : 0;
+        options.Log?.Invoke($"loc_en.tsv: {loc.InVietnamese} Vietnamese, {todo} still English" + (options.TodoPath is { } p ? $" (listed in {p})" : ""));
     }
 }
 
